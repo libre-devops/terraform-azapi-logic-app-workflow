@@ -13,11 +13,12 @@
 #     parameterValueType "Alternative" PLUS the connectionProperties.authentication block inside
 #     the $connections parameter value, which this module generates.
 locals {
-  # System-assigned unless the caller says otherwise: identity = { type = "None" } opts out.
+  # System-assigned unless the caller says otherwise. identity = { type = "None" } is sent as type
+  # None rather than left out: ARM keeps an identity the workflow already has when a PUT leaves the
+  # identity property out.
   identities = {
     for k, w in var.workflows : k => (
-      w.identity == null ? { type = "SystemAssigned", identity_ids = tolist(null) } :
-      w.identity.type == "None" ? null : w.identity
+      w.identity == null ? { type = "SystemAssigned", identity_ids = tolist(null) } : w.identity
     )
   }
 
@@ -210,12 +211,9 @@ resource "azapi_resource" "this" {
   ignore_null_property    = each.value.ignore_null_property
   ignore_casing           = each.value.ignore_casing
 
-  dynamic "identity" {
-    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
-    content {
-      type         = identity.value.type
-      identity_ids = identity.value.identity_ids
-    }
+  identity {
+    type         = local.identities[each.key].type
+    identity_ids = local.identities[each.key].identity_ids
   }
 
   body = {
@@ -264,12 +262,9 @@ resource "azapi_resource" "late" {
   ignore_null_property    = each.value.ignore_null_property
   ignore_casing           = each.value.ignore_casing
 
-  dynamic "identity" {
-    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
-    content {
-      type         = identity.value.type
-      identity_ids = identity.value.identity_ids
-    }
+  identity {
+    type         = local.identities[each.key].type
+    identity_ids = local.identities[each.key].identity_ids
   }
 
   body = {
@@ -318,12 +313,9 @@ resource "azapi_resource" "last" {
   ignore_null_property    = each.value.ignore_null_property
   ignore_casing           = each.value.ignore_casing
 
-  dynamic "identity" {
-    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
-    content {
-      type         = identity.value.type
-      identity_ids = identity.value.identity_ids
-    }
+  identity {
+    type         = local.identities[each.key].type
+    identity_ids = local.identities[each.key].identity_ids
   }
 
   body = {

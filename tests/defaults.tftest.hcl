@@ -989,8 +989,9 @@ run "rejects_user_assigned_without_ids" {
   expect_failures = [var.workflows]
 }
 
-# identity = { type = "None" } sends no identity block.
-run "identity_none_gives_no_identity" {
+# identity = { type = "None" } is sent as identity type None, so ARM removes an identity the
+# workflow has.
+run "identity_none_is_sent_as_none" {
   command = plan
 
   variables {
@@ -1017,8 +1018,11 @@ run "identity_none_gives_no_identity" {
   }
 
   assert {
-    condition     = length(azapi_resource.this["logic-ldo-uks-tst-01"].identity) == 0
-    error_message = "identity = { type = \"None\" } should leave the workflow with no identity block."
+    condition = (
+      azapi_resource.this["logic-ldo-uks-tst-01"].identity[0].type == "None" &&
+      azapi_resource.this["logic-ldo-uks-tst-01"].identity[0].identity_ids == null
+    )
+    error_message = "identity = { type = \"None\" } should be sent as type None with no ids."
   }
 }
 

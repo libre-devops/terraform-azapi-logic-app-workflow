@@ -17,7 +17,7 @@ output "diagnostic_setting_ids" {
 output "identities" {
   description = "Map of workflow name to its identity { principal_id, tenant_id } (principal_id is populated for system-assigned identities), for role assignments; null for a workflow with identity { type = \"None\" }."
   value = {
-    for k, r in local.workflow_resources : k => try({
+    for k, r in local.workflow_resources : k => local.identities[k].type == "None" ? null : try({
       principal_id = r.identity[0].principal_id
       tenant_id    = r.identity[0].tenant_id
     }, null)

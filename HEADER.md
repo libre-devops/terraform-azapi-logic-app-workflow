@@ -171,7 +171,8 @@ module "playbooks" {
 Each workflow gets a system-assigned managed identity unless its `identity` says otherwise:
 
 - unset: `SystemAssigned`.
-- `{ type = "None" }`: no identity.
+- `{ type = "None" }`: no identity. It is sent as identity type `None`, which removes an identity
+  the workflow already has.
 - `{ type = "UserAssigned", identity_ids = [...] }`: the user-assigned identity. Name it in
   `connections_identity_id` when the workflow has managed identity authenticated connections.
 
