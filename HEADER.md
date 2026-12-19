@@ -12,11 +12,11 @@
   </a>
 </div>
 
-# Terraform AzAPI Logic App Workflow
+# Terraform Azure Logic App Workflow (azapi)
 
-Consumption Logic App workflows deployed WHOLE through azapi: one PUT carries the definition (the
+Consumption Logic App workflows deployed whole through azapi: one PUT carries the definition (the
 portal code-view export, rendered by `templatefile`), the typed parameter values, the generated
-`$connections` parameter and the identity, so the authored artefact IS the deployed artefact.
+`$connections` parameter and the identity, so the template you author is what deploys.
 
 [![CI](https://github.com/libre-devops/terraform-azapi-logic-app-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-azapi-logic-app-workflow/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/libre-devops/terraform-azapi-logic-app-workflow?sort=semver&label=release)](https://github.com/libre-devops/terraform-azapi-logic-app-workflow/releases/latest)
@@ -33,42 +33,41 @@ template, ctrl+F the values Terraform owns into `${tokens}`, and deploy the whol
 `templatefile(...)`. It sits beside
 [`terraform-azurerm-logic-app-workflow`](https://github.com/libre-devops/terraform-azurerm-logic-app-workflow)
 (the shell + per-resource authoring path, per the
-[Libre DevOps Logic App standard](https://libredevops.org)) and deliberately trades that path's
-granular resources for properties the per-resource split cannot give you:
+[Libre DevOps Logic App standard](https://libredevops.org)) and deploys each workflow as one
+resource instead:
 
 - **One execution graph.** `runAfter` is the only ordering; there is no second `depends_on` graph
   across `azurerm_logic_app_trigger_*` / `azurerm_logic_app_action_*` resources to keep in
   lockstep, and no four-resources-per-playbook scatter.
 - **The artefact is the portal export.** The definition deploys verbatim (decoded, never
-  reshaped), so a portal export diffs cleanly against the rendered template: refactors are proven
-  by byte-identical renders, and drift review is a JSON diff, not archaeology. All three shapes
-  Azure hands you paste straight in (see [Authoring](#authoring-paste-it-straight-out-of-azure)).
+  reshaped), so a portal export diffs cleanly against the rendered template. All three shapes
+  Azure gives you paste straight in (see [Authoring](#authoring-paste-it-straight-out-of-azure)).
 - **Whole-workflow lifecycle.** Create, update and destroy PUT/DELETE the workflow itself. A
-  concurrency-singleton trigger can never hit `CannotDisableTriggerConcurrency` (proven live: that
-  trap only fires when a trigger is PATCHed out of a live definition individually).
-- **Consumption connection facts, encoded.** Consumption accepts ONLY V1
-  `Microsoft.Web/connections` (which also reject access policies); managed identity auth is the
-  connection's `parameterValueType = "Alternative"` PLUS the
-  `connectionProperties.authentication` block inside `$connections`, which the module generates
-  from a typed map. Parameter DECLARATIONS (including `$connections`) stay in the definition,
-  exactly where the portal exports them; the module supplies only the VALUES and validates the
+  concurrency-singleton trigger never hits `CannotDisableTriggerConcurrency`, which only happens
+  when a trigger is patched out of a live definition on its own.
+- **Consumption connections.** Consumption accepts only V1 `Microsoft.Web/connections` (which
+  also reject access policies); managed identity auth is the connection's
+  `parameterValueType = "Alternative"` plus the `connectionProperties.authentication` block inside
+  `$connections`, which the module generates from a typed map. Parameter declarations (including
+  `$connections`) stay in the definition, exactly where the portal exports them; the module
+  supplies only the values and validates the
   two halves against each other at plan time (undeclared values, missing `$connections`
   declarations and unknown callback triggers all fail the plan, not the run).
-- **Sibling dispatch is ordered.** ARM validates a native `Workflow` dispatch action's TARGET at
-  PUT time (`NestedWorkflowNotFound`, proven live), and sibling references must be CONSTRUCTED
-  ARM ids (a module-output reference from a definition would be a dependency cycle). Mark a
-  workflow that dispatches to a sibling with `deploy_tier = 1`, and one whose target is itself a
-  dispatcher (a router invoking a hooked handler, proven needed live) with `deploy_tier = 2`;
+- **Sibling dispatch is ordered.** ARM validates a native `Workflow` dispatch action's target at
+  PUT time (`NestedWorkflowNotFound`), and sibling references must be constructed ARM ids (a
+  module-output reference from a definition would be a dependency cycle). Mark a workflow that
+  dispatches to a sibling with `deploy_tier = 1`, and one whose target is itself a dispatcher (a
+  router invoking a hooked handler) with `deploy_tier = 2`;
   each tier deploys after the ones below it, in the same module call.
 - **SAS can be turned off.** `trigger.sas_authentication_enabled = false` emits
   `sasAuthenticationPolicy: Disabled`: the callback URL stops authenticating and the AAD policies
   become the only HTTP door (native Workflow dispatch and connector triggers never used SAS). The
-  property is accepted by the resource provider on 2019-05-01 (proven against the ARM validate
-  endpoint) though absent from that version's published OpenAPI spec; a `check` flags SAS-off
+  property is accepted by the resource provider on 2019-05-01, though absent from that version's
+  published OpenAPI spec; a `check` flags SAS-off
   with no policy, since that trigger accepts no HTTP caller at all.
 - **Plans stay quiet.** The default `response_export_values` is a trimmed stable set: `["*"]`
   echoes the whole GET response including volatile fields (`changedTime` and friends), which
-  makes every plan a no-op update-in-place on every workflow (proven live). Widen it per
+  makes every plan a no-op update-in-place on every workflow. Widen it per
   workflow when you need more of the response.
 - **Secrets stay out of state.** `SecureString` / `SecureObject` parameter values ride the
   provider's write-only `sensitive_body`, so they never appear in the plan output or the state's
@@ -76,13 +75,11 @@ granular resources for properties the per-resource split cannot give you:
   deliberately not exposed, because its omit-unchanged-paths semantics would strip secure values
   from a full-resource PUT on unrelated updates.
 
-The split between the two guard rails is evidence-based, not taste: anything the platform REJECTS
-is a plan-time `validation` (a valueless parameter, a policy with no `aud` claim, connections with
-no `$connections` declaration, a callback trigger that does not exist), each one confirmed against
-the ARM validate endpoint rather than assumed. `checks` only warn, and only about things that
-deploy cleanly and then bite later: an empty call, a definition with no trigger, a connection the
-definition never references, a `$connections` declaration with nothing wired to it, and a trigger
-with SAS off and no policy.
+Anything the platform refuses is a plan-time `validation`: a valueless parameter, a policy with no
+`aud` claim, connections with no `$connections` declaration, a callback trigger that does not exist.
+`checks` only warn, about things that deploy and then fail later: an empty call, a definition with
+no trigger, a connection the definition never references, a `$connections` declaration with nothing
+wired to it, and a trigger with SAS off and no policy.
 
 ## Authoring: paste it straight out of Azure
 
@@ -98,10 +95,9 @@ reshape by hand and no way to get the wrapping wrong:
 The module unwraps the outer two and deploys the definition inside; a workflow definition has no
 top-level `definition` or `properties` key of its own, so the unwrap is unambiguous.
 
-A wrapper's own `parameters` block is ADOPTED (4.4.0). It holds the SOURCE environment's VALUES,
-and a portal export carries a value for every parameter its definition declares, so a paste
-deploys untouched rather than failing on values the module could see and chose to discard. That
-had been the one thing standing between "copy out of the portal" and "apply".
+A wrapper's own `parameters` block is adopted. It holds the source environment's values, and a
+portal export carries a value for every parameter its definition declares, so a paste deploys
+unchanged.
 
 Precedence, lowest to highest: a `defaultValue` inside the definition, then whatever the wrapper
 carried, then the `parameters` input, then the generated `$connections`. So naming a parameter in
@@ -116,16 +112,16 @@ Two things are never adopted, each for cause:
   `sensitive_body`, so they stay an explicit input and a secure declaration carrying only a
   wrapper value is still rejected at plan.
 
-A bare definition contributes nothing here: its top-level `parameters` is its DECLARATIONS, not
-values, and reading those as values would make the check below vacuous.
+A bare definition contributes nothing here: its top-level `parameters` is its declarations, not
+values.
 
-Anything still without a value fails the PLAN rather than the apply, because the engine rejects a
+Anything still without a value fails the plan rather than the apply, because the engine rejects a
 valueless parameter outright (`InvalidTemplate`, "the value for the workflow parameter ... is not
 provided"), and `$connections` left unwired trips a check.
 
 The portal's read-back fields survive the round trip untouched: `evaluatedRecurrence` on a
-Recurrence trigger deploys as pasted (accepted by the resource provider, proven against the ARM
-validate endpoint), so there is nothing to hand-strip before committing the template.
+Recurrence trigger deploys as pasted, so there is nothing to strip by hand before committing the
+template.
 
 So the round trip is: build it in the designer, open the code view, paste the whole thing into
 `templates/<name>.json.tftpl`, ctrl+F the values Terraform owns into `${tokens}`, plan.
@@ -170,6 +166,32 @@ module "playbooks" {
 }
 ```
 
+## Identity
+
+Each workflow gets a system-assigned managed identity unless its `identity` says otherwise:
+
+- unset: `SystemAssigned`.
+- `{ type = "None" }`: no identity.
+- `{ type = "UserAssigned", identity_ids = [...] }`: the user-assigned identity. Name it in
+  `connections_identity_id` when the workflow has managed identity authenticated connections.
+
+A Consumption workflow has one identity type at a time, so `"SystemAssigned, UserAssigned"` is
+refused. `None` is refused on a workflow with managed identity authenticated connections, which
+need an identity. `identity_ids` is required for `UserAssigned` and refused for the other types.
+The `identities` output gives each workflow's principal id for role assignments; the module assigns
+no roles.
+
+## Upgrading from 4.5.0 to 4.6.0
+
+A workflow that does not set `identity` plans as it did: it already had a system-assigned identity,
+so nothing changes in place. The `identity` input changes in three ways:
+
+- `identity = { type = "None" }` gives a workflow no identity.
+- `identity.type` is required when `identity` is set: `identity = {}` fails the plan, so remove it
+  (unset is system-assigned).
+- `identity_ids` is a list rather than a set (a set still converts), and it is refused on a
+  `SystemAssigned` identity, where 4.5.0 ignored it.
+
 ## Examples
 
 - [`examples/minimal`](./examples/minimal) - one workflow from a portal-shaped template with a
@@ -177,12 +199,10 @@ module "playbooks" {
 - [`examples/complete`](./examples/complete) - the estate shape: a real V1 Sentinel connection
   with managed identity auth, typed parameters including a SecureString, diagnostics, an AAD open
   authentication policy on the trigger, and the callback URL output. Its second workflow is the
-  paste-in path proven end to end: an unedited portal code view export, wrapper and all, with one
-  ctrl+F token.
+  paste-in path: an unedited portal code view export, wrapper and all, with one ctrl+F token.
 
-Consumption workflows are free at rest, so unlike this module's Security Copilot sibling the
-examples are safe to apply and CI DOES live self-test them (apply then always destroy) on manual
-dispatch.
+Consumption workflows cost nothing at rest, so the examples are safe to apply. CI applies and then
+destroys them on manual dispatch.
 
 ## Developing
 

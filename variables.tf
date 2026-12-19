@@ -100,7 +100,11 @@ variable "workflows" {
                   module converts them to their real JSON types. SecureString and SecureObject
                   values ride the provider's sensitive_body, so they never appear in the plan
                   output or the state's body.
-      identity    SystemAssigned by default; UserAssigned supported.
+      identity    Leave it unset for a system-assigned managed identity; { type = "None" } gives
+                  the workflow no identity; UserAssigned takes identity_ids. A Consumption
+                  workflow has one identity type at a time, so "SystemAssigned, UserAssigned" is
+                  refused. A workflow with managed identity authenticated connections needs an
+                  identity, so None is refused there.
       connections API connections for the workflow's managed connectors, keyed by the managed API
                   name the action bodies reference. Generates the entire $connections parameter
                   VALUE (connectionId, connectionName, id, and the ManagedServiceIdentity
@@ -155,10 +159,11 @@ variable "workflows" {
 
     definition = string
 
+    # Identity. Unset means SystemAssigned; type "None" means no identity.
     identity = optional(object({
-      type         = optional(string, "SystemAssigned")
-      identity_ids = optional(set(string))
-    }), {})
+      type         = string
+      identity_ids = optional(list(string))
+    }))
 
     parameters = optional(map(object({
       type  = string
@@ -338,21 +343,39 @@ variable "workflows" {
     error_message = "a workflow with connections needs the $connections parameter DECLARED in its definition (the portal export carries it); without the declaration the PUT is rejected."
   }
 
+  # A Consumption workflow takes one identity type at a time, so "SystemAssigned, UserAssigned" is
+  # not offered.
   validation {
-    condition     = alltrue([for w in values(var.workflows) : contains(["SystemAssigned", "UserAssigned"], w.identity.type)])
-    error_message = "identity.type must be SystemAssigned or UserAssigned (the workflow resource does not support both at once)."
+    condition = alltrue([
+      for w in values(var.workflows) :
+      w.identity == null || contains(["None", "SystemAssigned", "UserAssigned"], try(w.identity.type, ""))
+    ])
+    error_message = "identity.type must be None, SystemAssigned or UserAssigned (leave identity unset for SystemAssigned); a Consumption workflow cannot have both at once."
   }
 
   validation {
-    condition     = alltrue([for w in values(var.workflows) : w.identity.type != "UserAssigned" || try(length(w.identity.identity_ids) > 0, false)])
-    error_message = "identity.type UserAssigned needs at least one identity id in identity.identity_ids."
+    condition = alltrue([
+      for w in values(var.workflows) : w.identity == null ? true : (
+        strcontains(try(w.identity.type, ""), "UserAssigned") ? length(coalesce(try(w.identity.identity_ids, null), [])) > 0 : length(coalesce(try(w.identity.identity_ids, null), [])) == 0
+      )
+    ])
+    error_message = "identity_ids is required for a UserAssigned identity type and not allowed for None or SystemAssigned."
+  }
+
+  validation {
+    condition = alltrue([
+      for w in values(var.workflows) :
+      try(w.identity.type, "SystemAssigned") != "None" ||
+      !anytrue([for c in values(merge(w.use_shared_connections ? var.shared_connections : {}, w.connections)) : c.managed_identity_auth])
+    ])
+    error_message = "a workflow with managed identity authenticated connections needs an identity: identity = { type = \"None\" } leaves it with none."
   }
 
   validation {
     condition = alltrue([
       for w in values(var.workflows) :
       w.connections_identity_id != null ||
-      !(w.identity.type == "UserAssigned" && anytrue([for c in values(merge(w.use_shared_connections ? var.shared_connections : {}, w.connections)) : c.managed_identity_auth]))
+      !(try(w.identity.type, "SystemAssigned") == "UserAssigned" && anytrue([for c in values(merge(w.use_shared_connections ? var.shared_connections : {}, w.connections)) : c.managed_identity_auth]))
     ])
     error_message = "a UserAssigned workflow with managed identity authenticated connections needs connections_identity_id: a bare authentication block means SystemAssigned, which the workflow does not have."
   }

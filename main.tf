@@ -13,6 +13,14 @@
 #     parameterValueType "Alternative" PLUS the connectionProperties.authentication block inside
 #     the $connections parameter value, which this module generates.
 locals {
+  # System-assigned unless the caller says otherwise: identity = { type = "None" } opts out.
+  identities = {
+    for k, w in var.workflows : k => (
+      w.identity == null ? { type = "SystemAssigned", identity_ids = tolist(null) } :
+      w.identity.type == "None" ? null : w.identity
+    )
+  }
+
   # Decoded once, and UNWRAPPED: three shapes are accepted, because all three are what you get when
   # you copy a working workflow out of Azure.
   #   bare definition       {"$schema": ..., "contentVersion": ..., "triggers": {}, "actions": {}}
@@ -202,9 +210,12 @@ resource "azapi_resource" "this" {
   ignore_null_property    = each.value.ignore_null_property
   ignore_casing           = each.value.ignore_casing
 
-  identity {
-    type         = each.value.identity.type
-    identity_ids = each.value.identity.type == "UserAssigned" ? tolist(each.value.identity.identity_ids) : null
+  dynamic "identity" {
+    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
+    content {
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
+    }
   }
 
   body = {
@@ -253,9 +264,12 @@ resource "azapi_resource" "late" {
   ignore_null_property    = each.value.ignore_null_property
   ignore_casing           = each.value.ignore_casing
 
-  identity {
-    type         = each.value.identity.type
-    identity_ids = each.value.identity.type == "UserAssigned" ? tolist(each.value.identity.identity_ids) : null
+  dynamic "identity" {
+    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
+    content {
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
+    }
   }
 
   body = {
@@ -304,9 +318,12 @@ resource "azapi_resource" "last" {
   ignore_null_property    = each.value.ignore_null_property
   ignore_casing           = each.value.ignore_casing
 
-  identity {
-    type         = each.value.identity.type
-    identity_ids = each.value.identity.type == "UserAssigned" ? tolist(each.value.identity.identity_ids) : null
+  dynamic "identity" {
+    for_each = local.identities[each.key] == null ? [] : [local.identities[each.key]]
+    content {
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
+    }
   }
 
   body = {

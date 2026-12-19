@@ -65,8 +65,11 @@ run "defaults_render" {
   }
 
   assert {
-    condition     = azapi_resource.this["logic-ldo-uks-tst-01"].identity[0].type == "SystemAssigned"
-    error_message = "The identity should default to SystemAssigned."
+    condition = (
+      azapi_resource.this["logic-ldo-uks-tst-01"].identity[0].type == "SystemAssigned" &&
+      azapi_resource.this["logic-ldo-uks-tst-01"].identity[0].identity_ids == null
+    )
+    error_message = "The identity should default to SystemAssigned, with no identity ids."
   }
 
   assert {
@@ -979,6 +982,145 @@ run "rejects_user_assigned_without_ids" {
             "outputs": {}
           }
         DEF
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# identity = { type = "None" } sends no identity block.
+run "identity_none_gives_no_identity" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title      = "Recurrence - No identity"
+        identity   = { type = "None" }
+        definition = <<-DEF
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": {},
+            "triggers": {
+              "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+            },
+            "actions": {
+              "Compose_greeting": { "type": "Compose", "inputs": "hello", "runAfter": {} }
+            },
+            "outputs": {}
+          }
+        DEF
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azapi_resource.this["logic-ldo-uks-tst-01"].identity) == 0
+    error_message = "identity = { type = \"None\" } should leave the workflow with no identity block."
+  }
+}
+
+# Validation: a Consumption workflow takes one identity type at a time.
+run "rejects_system_and_user_assigned_together" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Both identity types"
+        identity = {
+          type         = "SystemAssigned, UserAssigned"
+          identity_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-01/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uai-soc"]
+        }
+        definition = <<-DEF
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": {},
+            "triggers": {
+              "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+            },
+            "actions": {
+              "Compose_greeting": { "type": "Compose", "inputs": "hello", "runAfter": {} }
+            },
+            "outputs": {}
+          }
+        DEF
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# Validation: identity_ids is refused on a SystemAssigned identity.
+run "rejects_identity_ids_on_system_assigned" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - System identity with ids"
+        identity = {
+          type         = "SystemAssigned"
+          identity_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-01/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uai-soc"]
+        }
+        definition = <<-DEF
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": {},
+            "triggers": {
+              "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+            },
+            "actions": {
+              "Compose_greeting": { "type": "Compose", "inputs": "hello", "runAfter": {} }
+            },
+            "outputs": {}
+          }
+        DEF
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# Validation: managed identity authenticated connections need an identity, so None is refused.
+run "rejects_identity_none_with_msi_connection" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title      = "HTTP - MSI connection without identity"
+        identity   = { type = "None" }
+        definition = <<-DEF
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": {
+              "$connections": { "type": "Object", "defaultValue": {} }
+            },
+            "triggers": {
+              "manual": { "type": "Request", "kind": "Http", "inputs": { "schema": {} } }
+            },
+            "actions": {
+              "Add_comment": { "type": "ApiConnection", "inputs": { "host": { "connection": { "name": "@parameters('$connections')['azuresentinel']['connectionId']" } }, "method": "post", "path": "/Incidents/Comment" }, "runAfter": {} }
+            },
+            "outputs": {}
+          }
+        DEF
+
+        connections = {
+          "azuresentinel" = {
+            connection_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-01/providers/Microsoft.Web/connections/conn-sentinel"
+            managed_api_id        = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/azuresentinel"
+            managed_identity_auth = true
+          }
+        }
       }
     }
   }
