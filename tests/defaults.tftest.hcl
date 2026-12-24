@@ -2390,6 +2390,74 @@ run "warns_about_a_secret_in_allowed_values" {
   expect_failures = [check.secrets_come_through_parameters]
 }
 
+# Azure hides a value by the type in the definition, so SecureString in parameters is not enough.
+run "warns_about_a_secret_declared_as_string" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Secret"
+        definition = jsonencode({
+          "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+          contentVersion = "1.0.0.0"
+          parameters     = { key = { type = "String" } }
+          triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+          actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+        })
+        parameters = { key = { type = "SecureString", value = "s3cret" } }
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+run "warns_about_a_secret_object_declared_as_object" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Secret"
+        definition = jsonencode({
+          "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+          contentVersion = "1.0.0.0"
+          parameters     = { key = { type = "Object" } }
+          triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+          actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+        })
+        parameters = { key = { type = "SecureObject", value = "{\"password\":\"s3cret\"}" } }
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+# Azure's schema allows a value there.
+run "warns_about_a_secret_written_into_its_declaration" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Secret"
+        definition = jsonencode({
+          "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+          contentVersion = "1.0.0.0"
+          parameters     = { key = { type = "securestring", value = "s3cret" } }
+          triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+          actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+        })
+        parameters = { key = { type = "SecureString", value = "another" } }
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
 # A wrapper's $connections is the source environment's resolved block; the module regenerates it
 # from the connections input and must never adopt the pasted one.
 run "wrapper_connections_value_is_not_adopted" {

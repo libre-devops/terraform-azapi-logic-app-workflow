@@ -83,7 +83,8 @@ Anything the platform refuses is a plan-time `validation`: a valueless parameter
 no trigger, a connection the definition never references, a `$connections` declaration with nothing
 wired to it, and a trigger with SAS off and no policy. One more warns about a secret that does not
 come through `parameters` as `SecureString` or `SecureObject`: it is stored in the state in plain
-text, or left out and not deployed.
+text, or left out and not deployed. The same check warns when the definition declares such a parameter
+with a plain type, because Azure then shows its value to everybody who can read the workflow.
 
 ## Authoring: paste it straight out of Azure
 
@@ -93,7 +94,7 @@ reshape by hand and no way to get the wrapping wrong:
 | Copied from | Shape |
 |---|---|
 | Designer, Logic app code view | `{"definition": {...}, "parameters": {...}}` |
-| `az rest`, `az logic workflow show`, Export template | `{"properties": {"definition": {...}, ...}, "id": ..., "name": ...}` |
+| `az rest`, `az logic workflow show`, the workflow resource inside Export template | `{"properties": {"definition": {...}, ...}, "id": ..., "name": ...}` |
 | Another template in this shape | the bare definition, `{"$schema": ..., "triggers": ..., "actions": ...}` |
 
 The module unwraps the outer two and deploys the definition inside; a workflow definition has no
@@ -113,9 +114,10 @@ Two things are never adopted, each for cause:
 - **Secrets**, which is every parameter that is not a `String`, `Int`, `Float`, `Bool`, `Object` or
   `Array`. Capitals make no difference: `securestring` is a secret too. Azure leaves these values out
   of an export, but one that somebody typed into the paste would land in the plan output and the
-  state's `body`. Give it in `parameters`, which sends it through `sensitive_body`. Without a value
-  there the plan is refused. If the parameter has a `defaultValue`, the workflow deploys with that
-  instead, and a check warns.
+  state's `body`. Give it in `parameters` with the type `SecureString` or `SecureObject`, in these
+  capitals, which sends it through `sensitive_body`. Without a value there the plan is refused. If the
+  parameter has a `defaultValue`, the workflow deploys with that instead: a check warns when the paste
+  holds a value, but not when there is none.
 
 A bare definition contributes nothing here: its top-level `parameters` is its declarations, not
 values.
@@ -191,17 +193,22 @@ no roles.
 
 ## Upgrading from 4.7.0 to 4.7.1
 
-This concerns you only if a definition you pasted holds the value of a secure parameter. 4.4.0 to
-4.7.0 knew the secure types only as `SecureString` and `SecureObject`, so with other capitals, such as
-`securestring`, the value went into the plan and the state in plain text. So did the pasted value of a
-parameter that is declared as `String` and given in `parameters` as `SecureString`.
+This concerns you if a definition you pasted holds the value of a secret. 4.4.0 to 4.7.0 knew the secure
+types only as `SecureString` and `SecureObject`, so with other capitals, such as `securestring`, the value
+went into the plan and the state in plain text. For a parameter that is declared as `String` and given in
+`parameters` as `SecureString`, the pasted value went there and so did the given one, because Azure returns
+the value of a `String`.
 
 1. Change the secret. Older versions of the state keep the old value.
-2. Give the new value in `parameters` with the type `SecureString` or `SecureObject`, and delete the old
-   one from the paste. Until then the plan is refused, or warns if the parameter has a `defaultValue`.
-3. If the plan then says `No changes`, the old value is still in the current state. Plan and apply once
-   with the environment variable `ARM_IGNORE_NO_OP_CHANGES=false`, or change the workflow's `title`.
-   That plan prints the old value.
+2. Give the new value in `parameters` with the type `SecureString` or `SecureObject`, delete the old one
+   from the paste, and declare the parameter with the same type in the definition. Until then the plan is
+   refused or a check warns.
+3. If the plan then does not change that workflow, the old value is still in the current state. Plan and
+   apply once with the environment variable `ARM_IGNORE_NO_OP_CHANGES=false`, or change the workflow's
+   `title`. That plan prints the old value.
+
+The check also finds secrets that nobody pasted: in a `defaultValue`, in `allowedValues`, or given in
+`parameters` with a plain type. Those are in the state in plain text too, so change them as well.
 
 ## Upgrading from 4.5.0 to 4.6.0
 

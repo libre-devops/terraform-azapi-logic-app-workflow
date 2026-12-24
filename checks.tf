@@ -49,23 +49,29 @@ check "connections_parameter_is_wired" {
   }
 }
 
-# A secret has one way in: the parameters input, as SecureString or SecureObject. Given with another
-# type, or written in the definition (a defaultValue or allowedValues), it is in the state in plain
-# text. Pasted beside the definition, it is not deployed at all: the workflow then runs with the
-# parameter's defaultValue, which is usually empty.
+# A secret has one way in: the parameters input, as SecureString or SecureObject, for a parameter that
+# the definition declares as a secret too. Given with a plain type, or written in the declaration, it is
+# in the state in plain text. Pasted beside the definition, it is not deployed at all: the workflow then
+# runs with the parameter's defaultValue, which is usually empty. And Azure hides a value by its declared
+# type only, so a secret declared as String is there for everybody who can read the workflow.
 check "secrets_come_through_parameters" {
   assert {
     condition = alltrue(flatten([
       for k, w in var.workflows : [
         for p_name, p in try(merge(local.definitions[k].parameters, {}), {}) : [
+          !contains(local.plain_parameter_types, try(lower(p.type), "")),
           contains(["SecureString", "SecureObject"], try(w.parameters[p_name].type, "SecureString")),
           contains(["null", "\"\"", "{}"], jsonencode(try(p.defaultValue, null))),
+          contains(["null", "\"\"", "{}"], jsonencode(try(p.value, null))),
           contains(["null", "[]"], jsonencode(try(p.allowedValues, null))),
           contains(["null", "\"\"", "{}"], jsonencode(try(local.arm_wrapper_values[k][p_name].value, local.code_view_wrapper_values[k][p_name].value, null))),
-        ] if p_name != "$connections" && !contains(local.plain_parameter_types, try(lower(p.type), ""))
+          ] if p_name != "$connections" && (
+          !contains(local.plain_parameter_types, try(lower(p.type), ""))
+          || contains(["SecureString", "SecureObject"], try(w.parameters[p_name].type, ""))
+        )
       ]
     ]))
-    error_message = "At least one securestring or secureobject parameter has a value somewhere other than the parameters input. As a defaultValue, in allowedValues or given with another type, it is stored in the state in plain text. Pasted beside the definition, it is left out and not deployed. Give the value in parameters with the type SecureString or SecureObject, delete it everywhere else, and change the secret."
+    error_message = "At least one secret is not kept as one. Declare its parameter as SecureString or SecureObject in the definition, because Azure shows the value of a plain type to everybody who can read the workflow. Give the value only in the parameters input, with the same type: in a defaultValue, in allowedValues or with a plain type it is stored in the state in plain text, and pasted beside the definition it is not deployed. Then change the secret. A parameter whose type is not String, Int, Float, Bool, Object or Array counts as a secret."
   }
 }
 

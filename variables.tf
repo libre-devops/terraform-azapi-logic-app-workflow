@@ -327,7 +327,7 @@ variable "workflows" {
         )
       ]
     ]))
-    error_message = "every parameter the definition DECLARES needs a value: in the parameters input, or a defaultValue in the definition, or carried by the wrapper you pasted (a portal code view export or an ARM resource GET, both of which this module adopts). The deploy is rejected otherwise (InvalidTemplate, the value is not provided). $connections is one exception, the connections map generates it; SecureString and SecureObject are the other, they must come through the parameters input so the secret rides sensitive_body rather than the definition."
+    error_message = "every parameter the definition DECLARES needs a value: in the parameters input, or a defaultValue in the definition, or carried by the wrapper you pasted (a portal code view export or an ARM resource GET, both of which this module adopts). The deploy is rejected otherwise (InvalidTemplate, the value is not provided). $connections is one exception, the connections map generates it; SecureString and SecureObject are the other, they must come through the parameters input so the secret rides sensitive_body rather than the definition. A parameter whose type is not String, Int, Float, Bool, Object or Array counts as one of those."
   }
 
   validation {
