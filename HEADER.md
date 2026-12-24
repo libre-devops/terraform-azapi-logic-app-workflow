@@ -205,6 +205,24 @@ so nothing changes in place. The `identity` input changes in three ways:
 Consumption workflows cost nothing at rest, so the examples are safe to apply. CI applies and then
 destroys them on manual dispatch.
 
+## Terraform policy
+
+[`policies`](./policies) holds [Terraform policies](https://developer.hashicorp.com/terraform/policy) for
+the resources this module manages. In an HCP Terraform or Terraform Enterprise policy set they check
+every plan, whichever module or resource block a resource comes from.
+
+| Policy | Resource | What it asks for |
+|--------|----------|------------------|
+| `logic_app_workflow_secret_values_not_in_state` | `azapi_resource` | Move the values of SecureString and SecureObject parameters from body to `sensitive_body`, so that they are not stored in state. In the Libre DevOps module, write the type as SecureString or SecureObject, both in parameters and in the definition. |
+| `logic_app_workflow_secrets_not_in_definition` | `azapi_resource` | Remove `defaultValue` and `allowedValues` from the SecureString and SecureObject parameters in definition, so that no secret is stored in state with it. Give the value in `sensitive_body`, which is where the Libre DevOps module puts a secure value from parameters. |
+
+They warn and never stop a run, and the module works the same without them. To use them, copy the
+folder at a release tag into the repository behind your policy set, and raise `enforcement_level` on
+the ones that should stop a run. They need Terraform 1.17 or later. `just policy` checks them with
+[`tfpolicy`](https://developer.hashicorp.com/terraform/policy/install), and the
+[Terraform policy standards](https://libredevops.org/docs/documents/terraform-policy-standards) say how
+they are written.
+
 ## Developing
 
 Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
@@ -213,10 +231,11 @@ PowerShell module (the same engine the `libre-devops/terraform-azure` action run
 just with `brew install just`, or `uv tool add rust-just` then `uv run just <recipe>`.
 
 Run `just` to list recipes: `just update-ldo-pwsh`, `just validate`, `just scan`,
-`just pwsh-analyze`, `just test`, and `just docs`. The `plan`/`apply`/`destroy` recipes run an
-example against the remote state, and `just e2e [minimal|complete]` applies then always destroys
-one. Releasing is also `just`: `just increment-release [patch|minor|major]` bumps, tags, and
-publishes a GitHub release, and the Terraform Registry picks up the tag.
+`just pwsh-analyze`, `just test`, `just policy` (the Terraform policies and their tests; needs
+tfpolicy), and `just docs`. The `plan`/`apply`/`destroy` recipes run an example against the
+remote state, and `just e2e [minimal|complete]` applies then always destroys one. Releasing is
+also `just`: `just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub
+release, and the Terraform Registry picks up the tag.
 
 ## Security scan exceptions
 
