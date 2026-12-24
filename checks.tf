@@ -42,25 +42,30 @@ check "connections_parameter_is_wired" {
   assert {
     condition = alltrue([
       for k, w in var.workflows :
-      !contains(keys(try(local.definitions[k].parameters, {})), "$connections") ||
+      !contains(try(keys(local.definitions[k].parameters), []), "$connections") ||
       length(local.effective_connections[k]) > 0
     ])
     error_message = "At least one workflow declares the $connections parameter with no connections configured: it deploys, then every connector action fails at RUN time. Wire the connection through connections or shared_connections, or drop the declaration."
   }
 }
 
-# The type given with a value decides where the value goes, and only SecureString and SecureObject keep it
-# out of the state. A secret given as String is in the state in plain text, whatever the definition says.
-check "secrets_have_a_secure_type" {
+# A secret has one way in: the parameters input, as SecureString or SecureObject. Given with another
+# type, or written in the definition (a defaultValue or allowedValues), it is in the state in plain
+# text. Pasted beside the definition, it is not deployed at all: the workflow then runs with the
+# parameter's defaultValue, which is usually empty.
+check "secrets_come_through_parameters" {
   assert {
     condition = alltrue(flatten([
       for k, w in var.workflows : [
-        for p_name, p in w.parameters :
-        contains(["SecureString", "SecureObject"], p.type) ||
-        !contains(["securestring", "secureobject"], try(lower(local.definitions[k].parameters[p_name].type), ""))
+        for p_name, p in try(merge(local.definitions[k].parameters, {}), {}) : [
+          contains(["SecureString", "SecureObject"], try(w.parameters[p_name].type, "SecureString")),
+          contains(["null", "\"\"", "{}"], jsonencode(try(p.defaultValue, null))),
+          contains(["null", "[]"], jsonencode(try(p.allowedValues, null))),
+          contains(["null", "\"\"", "{}"], jsonencode(try(local.arm_wrapper_values[k][p_name].value, local.code_view_wrapper_values[k][p_name].value, null))),
+        ] if p_name != "$connections" && !contains(local.plain_parameter_types, try(lower(p.type), ""))
       ]
     ]))
-    error_message = "At least one parameter that its definition declares as securestring or secureobject has another type in parameters, so its value is stored in the state in plain text: give it the type SecureString or SecureObject there, and change the secret."
+    error_message = "At least one securestring or secureobject parameter has a value somewhere other than the parameters input. As a defaultValue, in allowedValues or given with another type, it is stored in the state in plain text. Pasted beside the definition, it is left out and not deployed. Give the value in parameters with the type SecureString or SecureObject, delete it everywhere else, and change the secret."
   }
 }
 

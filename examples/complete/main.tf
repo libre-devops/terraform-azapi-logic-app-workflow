@@ -138,9 +138,9 @@ module "logic_app_workflow" {
 
     # The paste-in path, unedited on purpose: this template is a portal code view export exactly as
     # the designer hands it over, wrapper and all ({"definition": {...}, "parameters": {...}}), with
-    # a single ctrl+F token. The module unwraps it and DROPS the wrapper's parameter values, because
-    # those belong to the environment it was exported from, so run_note below is the value that
-    # actually deploys and reconciliation_window_hours falls back to its defaultValue.
+    # a single ctrl+F token. The module unwraps it and takes the wrapper's plain parameter values, so
+    # reconciliation_window_hours deploys as it was exported. The parameters input overrides them:
+    # run_note below is the value that deploys.
     (local.paste_name) = {
       title = "Recurrence - Reconcile a window and compose a run summary (pasted from the portal code view)"
 

@@ -27,10 +27,8 @@ locals {
   #   bare definition       {"$schema": ..., "contentVersion": ..., "triggers": {}, "actions": {}}
   #   portal code view      {"definition": {...}, "parameters": {...}}
   #   ARM resource GET      {"properties": {"definition": {...}, ...}, "id": ..., "name": ...}
-  # Only the definition is taken. Parameter VALUES carried by the outer two shapes belong to the
-  # SOURCE environment (live connection ids, a resolved $connections block, a secret someone typed
-  # into the designer); Terraform owns values through the parameters and connections inputs, so
-  # importing them would deploy another environment's state and hide secrets in a template file.
+  # This local takes only the definition. The plain parameter values that the outer two shapes carry
+  # are adopted in wrapper_parameter_values below; their connections and secrets never are.
   # A workflow definition has no top-level "definition" or "properties" key of its own, so the
   # unwrap is unambiguous. The definition still deploys VERBATIM once unwrapped: never reshaped,
   # so a portal export diffs cleanly against the rendered template.
@@ -59,30 +57,35 @@ locals {
     if !can(jsondecode(w.definition).properties.definition) && can(jsondecode(w.definition).definition)
   }
 
+  # The parameter types whose value may sit in the plan and the state. Azure takes a type in any
+  # capitals, so types are compared in lower case, and anything that is not on this list counts as a
+  # secret.
+  plain_parameter_types = ["string", "int", "float", "bool", "object", "array"]
+
   # The wrapper's values, filtered to what is safe and meaningful to adopt. Accepting the wrapper
   # shape and then discarding the half that makes it deployable is incoherent: a portal export
   # carries every value its definition declares, so a paste should just work.
   #
-  # Three exclusions, each for cause:
+  # Four exclusions, each for cause:
   #   $connections               this module generates it whole from the connections input, and the
   #                              wrapper's copy names the SOURCE environment's connection resources.
-  #   SecureString/SecureObject  a secret typed into the designer would otherwise land in a template
-  #                              file, the plan output and the state's body. Secure values ride
-  #                              sensitive_body and stay an explicit input, so a secure declaration
-  #                              carrying only a wrapper value is still rejected at plan. Azure takes
-  #                              the type in any capitals: securestring is the same.
+  #   secrets                    a pasted secret would land in the plan output and the state's body.
+  #                              Secure values ride sensitive_body and stay an explicit input.
+  #   anything in parameters     the input wins, and a value given there as SecureString must not
+  #                              leave the pasted one in the body.
   #   anything undeclared        a wrapper lists what the SOURCE environment supplied, which can
   #                              outlive the declaration it belonged to.
   wrapper_parameter_values = {
     for k, w in var.workflows : k => {
-      for p_name, p in merge(
+      for p_name, p in try(merge(
         try(local.arm_wrapper_values[k], {}),
         try(local.code_view_wrapper_values[k], {}),
-      ) : p_name => { value = p.value }
+      ), {}) : p_name => { value = p.value }
       if p_name != "$connections"
+      && !contains(keys(w.parameters), p_name)
       && contains(try(keys(p), []), "value")
-      && contains(keys(try(local.definitions[k].parameters, {})), p_name)
-      && !contains(["securestring", "secureobject"], try(lower(local.definitions[k].parameters[p_name].type), ""))
+      && contains(try(keys(local.definitions[k].parameters), []), p_name)
+      && contains(local.plain_parameter_types, try(lower(local.definitions[k].parameters[p_name].type), ""))
     }
   }
 

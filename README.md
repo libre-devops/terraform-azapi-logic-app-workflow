@@ -73,14 +73,17 @@ resource instead:
   provider's write-only `sensitive_body`, so they never appear in the plan output or the state's
   body. Rotation is detected by the provider's private-state hash; `sensitive_body_version` is
   deliberately not exposed, because its omit-unchanged-paths semantics would strip secure values
-  from a full-resource PUT on unrelated updates.
+  from a full-resource PUT on unrelated updates. Only the `parameters` input does this. The
+  definition is stored as it is written, so leave `defaultValue` and `allowedValues` empty on a
+  secure parameter.
 
 Anything the platform refuses is a plan-time `validation`: a valueless parameter, a policy with no
 `aud` claim, connections with no `$connections` declaration, a callback trigger that does not exist.
 `checks` only warn, about things that deploy and then fail later: an empty call, a definition with
 no trigger, a connection the definition never references, a `$connections` declaration with nothing
-wired to it, and a trigger with SAS off and no policy. One more warns about a secret given with a
-type other than `SecureString` or `SecureObject`, because its value is then stored in the state.
+wired to it, and a trigger with SAS off and no policy. One more warns about a secret that does not
+come through `parameters` as `SecureString` or `SecureObject`: it is stored in the state in plain
+text, or left out and not deployed.
 
 ## Authoring: paste it straight out of Azure
 
@@ -96,9 +99,8 @@ reshape by hand and no way to get the wrapping wrong:
 The module unwraps the outer two and deploys the definition inside; a workflow definition has no
 top-level `definition` or `properties` key of its own, so the unwrap is unambiguous.
 
-A wrapper's own `parameters` block is adopted. It holds the source environment's values, and a
-portal export carries a value for every parameter its definition declares, so a paste deploys
-unchanged.
+A wrapper's own `parameters` block is adopted. It holds the source environment's values, so a paste
+deploys unchanged.
 
 Precedence, lowest to highest: a `defaultValue` inside the definition, then whatever the wrapper
 carried, then the `parameters` input, then the generated `$connections`. So naming a parameter in
@@ -108,10 +110,12 @@ Two things are never adopted, each for cause:
 
 - **`$connections`**, because the wrapper's copy names the source environment's connection
   resources. This module generates the whole value from the `connections` input instead.
-- **`SecureString` and `SecureObject`**, in any capitals (`securestring` is the same type), because a
-  secret someone typed into the designer would otherwise land in a template file, the plan output
-  and the state's `body`. Secure values ride `sensitive_body`, so they stay an explicit input and a
-  secure declaration carrying only a wrapper value is still rejected at plan.
+- **Secrets**, which is every parameter that is not a `String`, `Int`, `Float`, `Bool`, `Object` or
+  `Array`. Capitals make no difference: `securestring` is a secret too. Azure leaves these values out
+  of an export, but one that somebody typed into the paste would land in the plan output and the
+  state's `body`. Give it in `parameters`, which sends it through `sensitive_body`. Without a value
+  there the plan is refused. If the parameter has a `defaultValue`, the workflow deploys with that
+  instead, and a check warns.
 
 A bare definition contributes nothing here: its top-level `parameters` is its declarations, not
 values.
@@ -125,7 +129,9 @@ Recurrence trigger deploys as pasted, so there is nothing to strip by hand befor
 template.
 
 So the round trip is: build it in the designer, open the code view, paste the whole thing into
-`templates/<name>.json.tftpl`, ctrl+F the values Terraform owns into `${tokens}`, plan.
+`templates/<name>.json.tftpl`, ctrl+F the values Terraform owns into `${tokens}`, plan. Keep the paste
+in that file rather than in the configuration itself: when Terraform refuses a definition that is
+written in a `.tf` file, the error quotes it, secrets included.
 
 ## Usage
 
@@ -182,6 +188,20 @@ refused. `None` is refused on a workflow with managed identity authenticated con
 need an identity. `identity_ids` is required for `UserAssigned` and refused for the other types.
 The `identities` output gives each workflow's principal id for role assignments; the module assigns
 no roles.
+
+## Upgrading from 4.7.0 to 4.7.1
+
+This concerns you only if a definition you pasted holds the value of a secure parameter. 4.4.0 to
+4.7.0 knew the secure types only as `SecureString` and `SecureObject`, so with other capitals, such as
+`securestring`, the value went into the plan and the state in plain text. So did the pasted value of a
+parameter that is declared as `String` and given in `parameters` as `SecureString`.
+
+1. Change the secret. Older versions of the state keep the old value.
+2. Give the new value in `parameters` with the type `SecureString` or `SecureObject`, and delete the old
+   one from the paste. Until then the plan is refused, or warns if the parameter has a `defaultValue`.
+3. If the plan then says `No changes`, the old value is still in the current state. Plan and apply once
+   with the environment variable `ARM_IGNORE_NO_OP_CHANGES=false`, or change the workflow's `title`.
+   That plan prints the old value.
 
 ## Upgrading from 4.5.0 to 4.6.0
 

@@ -298,31 +298,30 @@ variable "workflows" {
   # declaring a valueless, defaultValue-less parameter returns InvalidTemplate, "The value for the
   # workflow parameter 'x' at line '1' and column '448' is not provided" (proven against the ARM
   # validate endpoint). Failing at plan beats failing at apply with a column offset into a minified
-  # blob. This is the one that bites on paste-in: a pasted definition declares everything the source
-  # environment supplied, and the wrapper's values are dropped on unwrap.
+  # blob. This is the one that bites on paste-in: a pasted definition declares every parameter of the
+  # source environment, and Azure leaves the values of the secure ones out of an export.
   validation {
     condition = alltrue(flatten([
       for w in values(var.workflows) : [
-        for p_name, p_def in try(try(
+        for p_name, p_def in try(merge(try(
           jsondecode(w.definition).properties.definition,
           jsondecode(w.definition).definition,
           jsondecode(w.definition),
-        ).parameters, {}) :
+        ).parameters, {}), {}) :
         p_name == "$connections"
         || contains(keys(w.parameters), p_name)
         || contains(try(keys(p_def), []), "defaultValue")
         # A value the WRAPPER carried counts, because it is now adopted. Read from the shape that
         # matched and never from a bare definition, whose top-level "parameters" is its
-        # DECLARATIONS: treating those as values would make this validation vacuous. Secure types
-        # are excluded, in any capitals, to match the adoption rule, so a secret still arrives
-        # through the input.
+        # DECLARATIONS: treating those as values would make this validation vacuous. Only plain
+        # types count, to match the adoption rule, so a secret still arrives through the input.
         || (
-          !contains(["securestring", "secureobject"], try(lower(p_def.type), ""))
+          contains(local.plain_parameter_types, try(lower(p_def.type), ""))
           && (
             can(jsondecode(w.definition).properties.definition)
-            ? contains(keys(try(jsondecode(w.definition).properties.parameters, {})), p_name)
+            ? contains(try(keys(jsondecode(w.definition).properties.parameters), []), p_name)
             : can(jsondecode(w.definition).definition)
-            ? contains(keys(try(jsondecode(w.definition).parameters, {})), p_name)
+            ? contains(try(keys(jsondecode(w.definition).parameters), []), p_name)
             : false
           )
         )

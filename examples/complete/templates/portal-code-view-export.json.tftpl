@@ -7,13 +7,13 @@
                 "type": "Int",
                 "defaultValue": 24,
                 "metadata": {
-                    "description": "How far back the reconciliation window reaches. Has a defaultValue, so Terraform may leave it unset: the value the wrapper below carries is dropped on unwrap and this default applies."
+                    "description": "How far back the reconciliation window reaches. The value in the wrapper below is the one that deploys; this default applies only without one."
                 }
             },
             "run_note": {
                 "type": "String",
                 "metadata": {
-                    "description": "Free text stamped on the run summary. No defaultValue, so Terraform must supply it: the wrapper's value belongs to the environment this was exported from."
+                    "description": "Free text stamped on the run summary. The wrapper below carries the value of the environment this was exported from, and the parameters input overrides it."
                 }
             }
         },

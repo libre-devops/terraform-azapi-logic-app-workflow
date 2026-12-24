@@ -592,7 +592,7 @@ run "rejects_incomplete_definition" {
 
 # The portal code view wraps the definition under a top-level "definition" key and carries the
 # SOURCE environment's parameter VALUES beside it. Paste it straight in: the definition unwraps and
-# deploys, and the wrapper's values are dropped, because values come from the parameters input.
+# deploys, and the wrapper's plain values deploy with it.
 run "code_view_envelope_unwraps" {
   command = plan
 
@@ -1432,6 +1432,11 @@ run "warns_on_declared_connections_without_wiring" {
     }
   }
 
+  assert {
+    condition     = !contains(keys(azapi_resource.this["logic-ldo-uks-tst-01"].body.properties), "parameters")
+    error_message = "The connection ids of the source environment must not deploy when no connection is configured."
+  }
+
   expect_failures = [check.connections_parameter_is_wired]
 }
 
@@ -2005,7 +2010,8 @@ run "rejects_lower_case_secure_object_supplied_only_by_arm_get" {
 }
 
 # With the secret in the parameters input the paste deploys, and the copy in the wrapper is left where it
-# is: only the value that is not secret reaches the body, which the state keeps.
+# is: only the value that is not secret reaches the body, which the state keeps. The check says that the
+# paste still holds it.
 run "pasted_secret_never_reaches_the_body" {
   command = plan
 
@@ -2044,6 +2050,236 @@ run "pasted_secret_never_reaches_the_body" {
     condition     = keys(azapi_resource.this["logic-ldo-uks-tst-01"].body.properties.parameters) == ["greeting"]
     error_message = "A secret that came with the paste must not reach the body, whatever the capitals of its type."
   }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+# One paste with everything in it. Secrets stay out, and so do a value given in parameters (webhook is
+# declared as String but given as SecureString) and a value the definition no longer declares.
+run "only_plain_pasted_values_reach_the_body" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Secrets and plain values in one paste"
+        parameters = {
+          key     = { type = "SecureString", value = "the-real-one" }
+          login   = { type = "SecureObject", value = jsonencode({ password = "the-real-one" }) }
+          webhook = { type = "SecureString", value = "the-real-one" }
+        }
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters = {
+              key     = { type = "SecureString" }
+              login   = { type = "secureobject" }
+              webhook = { type = "String" }
+              retries = { type = "Int" }
+              window  = { type = "int", defaultValue = 1 }
+            }
+            triggers = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions  = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = {
+            key     = { value = "pasted" }
+            login   = { value = { password = "pasted" } }
+            webhook = { value = "pasted" }
+            retries = { value = 3 }
+            window  = { value = 2 }
+            removed = { value = "pasted" }
+          }
+        })
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(azapi_resource.this["logic-ldo-uks-tst-01"].body.properties.parameters) == jsonencode({ retries = { value = 3 }, window = { value = 2 } })
+    error_message = "Only the plain values that the definition declares and parameters does not give should be adopted from the paste."
+  }
+
+  # sensitive_body is write-only and so not in a plan. This local is what goes into it.
+  assert {
+    condition = jsonencode(local.secure_parameter_values["logic-ldo-uks-tst-01"]) == jsonencode({
+      key     = { value = "the-real-one" }
+      login   = { value = { password = "the-real-one" } }
+      webhook = { value = "the-real-one" }
+    })
+    error_message = "Every value given as SecureString or SecureObject should go into sensitive_body."
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+# With a defaultValue the plan goes on without the pasted secret, so the check has to say so.
+run "pasted_secret_with_a_default_is_left_out" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          properties = {
+            definition = {
+              "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+              contentVersion = "1.0.0.0"
+              parameters     = { key = { type = "securestring", defaultValue = "" } }
+              triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+              actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+            }
+            parameters = { key = { value = "pasted" } }
+          }
+        })
+      }
+    }
+  }
+
+  assert {
+    condition     = !contains(keys(azapi_resource.this["logic-ldo-uks-tst-01"].body.properties), "parameters")
+    error_message = "A pasted secret must not reach the body when its parameter has a defaultValue."
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+# Whatever is not a plain type is treated as a secret, so its pasted value is refused too.
+run "type_that_is_not_known_counts_as_a_secret" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters     = { key = { type = " SecureString " } }
+            triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = { key = { value = "pasted" } }
+        })
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# An empty block can arrive as null or as an empty list. It means the same as none.
+run "empty_parameter_blocks_plan" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters     = null
+            triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = { removed = { value = "pasted" } }
+        })
+      }
+      "logic-ldo-uks-tst-02" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          properties = {
+            definition = {
+              "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+              contentVersion = "1.0.0.0"
+              parameters     = { window = { type = "Int", defaultValue = 1 } }
+              triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+              actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+            }
+            parameters = []
+          }
+        })
+      }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for w in azapi_resource.this : !contains(keys(w.body.properties), "parameters")])
+    error_message = "Nothing should be adopted when either block is empty."
+  }
+}
+
+# The same empty blocks carry no value, which is the module's own refusal and not an error of Terraform's.
+run "rejects_a_value_that_an_empty_wrapper_does_not_carry" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters     = { window = { type = "Int" } }
+            triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = null
+        })
+      }
+      "logic-ldo-uks-tst-02" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          properties = {
+            definition = {
+              "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+              contentVersion = "1.0.0.0"
+              parameters     = { window = { type = "Int" } }
+              triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+              actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+            }
+            parameters = null
+          }
+        })
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# What a clean export looks like: an empty defaultValue, and no value, because Azure leaves it out.
+run "empty_secure_defaults_are_quiet" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        parameters = {
+          login = { type = "SecureObject", value = jsonencode({ password = "the-real-one" }) }
+        }
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters = {
+              key   = { type = "SecureString", defaultValue = "", allowedValues = [] }
+              login = { type = "SecureObject", defaultValue = {} }
+            }
+            triggers = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions  = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = { key = {} }
+        })
+      }
+    }
+  }
 }
 
 # The type given with a value decides where it goes, so a secret given as String is in the state.
@@ -2075,7 +2311,83 @@ run "warns_about_a_secret_given_as_string" {
     }
   }
 
-  expect_failures = [check.secrets_have_a_secure_type]
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+# The other three ways to put a secret into the state.
+run "warns_about_a_secret_given_as_object" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        parameters = {
+          login = { type = "Object", value = jsonencode({ password = "s3cret" }) }
+        }
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters     = { login = { type = "secureobject" } }
+            triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = {}
+        })
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+run "warns_about_a_secret_in_a_default_value" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters     = { key = { type = "SecureString", defaultValue = "s3cret" } }
+            triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = {}
+        })
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
+}
+
+run "warns_about_a_secret_in_allowed_values" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Pasted"
+        definition = jsonencode({
+          definition = {
+            "$schema"      = "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#"
+            contentVersion = "1.0.0.0"
+            parameters     = { key = { type = "securestring", defaultValue = "", allowedValues = ["s3cret"] } }
+            triggers       = { Recurrence_daily = { type = "Recurrence", recurrence = { frequency = "Day", interval = 1 } } }
+            actions        = { Compose_noop = { type = "Compose", inputs = "noop", runAfter = {} } }
+          }
+          parameters = {}
+        })
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_come_through_parameters]
 }
 
 # A wrapper's $connections is the source environment's resolved block; the module regenerates it
