@@ -69,7 +69,8 @@ locals {
   #   SecureString/SecureObject  a secret typed into the designer would otherwise land in a template
   #                              file, the plan output and the state's body. Secure values ride
   #                              sensitive_body and stay an explicit input, so a secure declaration
-  #                              carrying only a wrapper value is still rejected at plan.
+  #                              carrying only a wrapper value is still rejected at plan. Azure takes
+  #                              the type in any capitals: securestring is the same.
   #   anything undeclared        a wrapper lists what the SOURCE environment supplied, which can
   #                              outlive the declaration it belonged to.
   wrapper_parameter_values = {
@@ -81,7 +82,7 @@ locals {
       if p_name != "$connections"
       && contains(try(keys(p), []), "value")
       && contains(keys(try(local.definitions[k].parameters, {})), p_name)
-      && !contains(["SecureString", "SecureObject"], try(local.definitions[k].parameters[p_name].type, ""))
+      && !contains(["securestring", "secureobject"], try(lower(local.definitions[k].parameters[p_name].type), ""))
     }
   }
 

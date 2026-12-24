@@ -1937,6 +1937,147 @@ run "rejects_secure_parameter_supplied_only_by_wrapper" {
   expect_failures = [var.workflows]
 }
 
+# Azure takes the type in any capitals, so securestring is a secret too.
+run "rejects_lower_case_secure_parameter_supplied_only_by_wrapper" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title      = "Recurrence - Secret pasted from the portal's code view"
+        definition = <<-DEF
+          {
+            "definition": {
+              "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+              "contentVersion": "1.0.0.0",
+              "parameters": { "api_key": { "type": "securestring" } },
+              "triggers": {
+                "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+              },
+              "actions": {
+                "Compose_key": { "type": "Compose", "inputs": "@parameters('api_key')", "runAfter": {} }
+              },
+              "outputs": {}
+            },
+            "parameters": { "api_key": { "value": "s3cret-typed-into-the-designer" } }
+          }
+        DEF
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+run "rejects_lower_case_secure_object_supplied_only_by_arm_get" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title      = "Recurrence - Secret pasted from an ARM resource GET"
+        definition = <<-DEF
+          {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-other/providers/Microsoft.Logic/workflows/logic-other",
+            "name": "logic-other",
+            "properties": {
+              "definition": {
+                "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+                "contentVersion": "1.0.0.0",
+                "parameters": { "login": { "type": "secureobject" } },
+                "triggers": {
+                  "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+                },
+                "actions": {
+                  "Compose_login": { "type": "Compose", "inputs": "@parameters('login')", "runAfter": {} }
+                },
+                "outputs": {}
+              },
+              "parameters": { "login": { "value": { "user": "x", "password": "s3cret" } } }
+            }
+          }
+        DEF
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# With the secret in the parameters input the paste deploys, and the copy in the wrapper is left where it
+# is: only the value that is not secret reaches the body, which the state keeps.
+run "pasted_secret_never_reaches_the_body" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Secret in the paste and in the input"
+        parameters = {
+          api_key = { type = "SecureString", value = "the-real-one" }
+        }
+        definition = <<-DEF
+          {
+            "definition": {
+              "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+              "contentVersion": "1.0.0.0",
+              "parameters": { "api_key": { "type": "securestring" }, "greeting": { "type": "string" } },
+              "triggers": {
+                "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+              },
+              "actions": {
+                "Compose_key": { "type": "Compose", "inputs": "@parameters('api_key')", "runAfter": {} }
+              },
+              "outputs": {}
+            },
+            "parameters": {
+              "api_key": { "value": "s3cret-typed-into-the-designer" },
+              "greeting": { "value": "hello" }
+            }
+          }
+        DEF
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(azapi_resource.this["logic-ldo-uks-tst-01"].body.properties.parameters) == ["greeting"]
+    error_message = "A secret that came with the paste must not reach the body, whatever the capitals of its type."
+  }
+}
+
+# The type given with a value decides where it goes, so a secret given as String is in the state.
+run "warns_about_a_secret_given_as_string" {
+  command = plan
+
+  variables {
+    workflows = {
+      "logic-ldo-uks-tst-01" = {
+        title = "Recurrence - Secret given as String"
+        parameters = {
+          api_key = { type = "String", value = "s3cret" }
+        }
+        definition = <<-DEF
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": { "api_key": { "type": "securestring" } },
+            "triggers": {
+              "Recurrence_daily": { "type": "Recurrence", "recurrence": { "frequency": "Day", "interval": 1 } }
+            },
+            "actions": {
+              "Compose_key": { "type": "Compose", "inputs": "@parameters('api_key')", "runAfter": {} }
+            },
+            "outputs": {}
+          }
+        DEF
+      }
+    }
+  }
+
+  expect_failures = [check.secrets_have_a_secure_type]
+}
+
 # A wrapper's $connections is the source environment's resolved block; the module regenerates it
 # from the connections input and must never adopt the pasted one.
 run "wrapper_connections_value_is_not_adopted" {

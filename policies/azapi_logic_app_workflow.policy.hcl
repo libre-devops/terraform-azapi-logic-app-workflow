@@ -27,7 +27,7 @@ resource_policy "azapi_resource" "logic_app_workflow_secret_values_not_in_state"
 
   enforce {
     condition     = local.value_in_body == false
-    error_message = "Move the values of SecureString and SecureObject parameters from body to sensitive_body, so that they are not stored in state. In the Libre DevOps module, write the type as SecureString or SecureObject, both in parameters and in the definition."
+    error_message = "Move the values of SecureString and SecureObject parameters from body to sensitive_body, so that they are not stored in state. In the Libre DevOps module, give the value in parameters with the type SecureString or SecureObject."
   }
 }
 

@@ -86,11 +86,11 @@ variable "workflows" {
                   and an ARM resource GET (az rest / az logic workflow show), which wraps it as
                   {"properties": {"definition": {...}, ...}, "id": ..., "name": ...}. The module
                   unwraps the outer two and deploys the definition inside.
-                  A WRAPPER'S OWN parameters BLOCK IS IGNORED, deliberately: it holds the SOURCE
-                  environment's VALUES (live connection ids, a resolved $connections block, maybe a
-                  secret someone typed into the designer), and this module takes values from the
-                  parameters and connections inputs so they stay environment-specific and secrets
-                  stay out of the template. Re-supply anything you actually need: a declared
+                  A WRAPPER'S OWN parameters BLOCK IS ADOPTED: its values fill the parameters the
+                  definition declares, and the parameters input overrides them. Two kinds never
+                  are: $connections, which the connections input generates, and the value of a
+                  SecureString or SecureObject parameter, in any capitals, which has to come
+                  through the parameters input so that it stays out of the state. A declared
                   parameter left with no value and no defaultValue FAILS THE PLAN (the engine
                   rejects that deploy), and a $connections declaration with nothing wired to it
                   warns through a check (it deploys, then fails at run time).
@@ -314,9 +314,10 @@ variable "workflows" {
         # A value the WRAPPER carried counts, because it is now adopted. Read from the shape that
         # matched and never from a bare definition, whose top-level "parameters" is its
         # DECLARATIONS: treating those as values would make this validation vacuous. Secure types
-        # are excluded to match the adoption rule, so a secret still arrives through the input.
+        # are excluded, in any capitals, to match the adoption rule, so a secret still arrives
+        # through the input.
         || (
-          !contains(["SecureString", "SecureObject"], try(p_def.type, ""))
+          !contains(["securestring", "secureobject"], try(lower(p_def.type), ""))
           && (
             can(jsondecode(w.definition).properties.definition)
             ? contains(keys(try(jsondecode(w.definition).properties.parameters, {})), p_name)

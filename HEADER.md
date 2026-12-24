@@ -79,7 +79,8 @@ Anything the platform refuses is a plan-time `validation`: a valueless parameter
 `aud` claim, connections with no `$connections` declaration, a callback trigger that does not exist.
 `checks` only warn, about things that deploy and then fail later: an empty call, a definition with
 no trigger, a connection the definition never references, a `$connections` declaration with nothing
-wired to it, and a trigger with SAS off and no policy.
+wired to it, and a trigger with SAS off and no policy. One more warns about a secret given with a
+type other than `SecureString` or `SecureObject`, because its value is then stored in the state.
 
 ## Authoring: paste it straight out of Azure
 
@@ -107,10 +108,10 @@ Two things are never adopted, each for cause:
 
 - **`$connections`**, because the wrapper's copy names the source environment's connection
   resources. This module generates the whole value from the `connections` input instead.
-- **`SecureString` and `SecureObject`**, because a secret someone typed into the designer would
-  otherwise land in a template file, the plan output and the state's `body`. Secure values ride
-  `sensitive_body`, so they stay an explicit input and a secure declaration carrying only a
-  wrapper value is still rejected at plan.
+- **`SecureString` and `SecureObject`**, in any capitals (`securestring` is the same type), because a
+  secret someone typed into the designer would otherwise land in a template file, the plan output
+  and the state's `body`. Secure values ride `sensitive_body`, so they stay an explicit input and a
+  secure declaration carrying only a wrapper value is still rejected at plan.
 
 A bare definition contributes nothing here: its top-level `parameters` is its declarations, not
 values.
@@ -213,7 +214,7 @@ every plan, whichever module or resource block a resource comes from.
 
 | Policy | Resource | What it asks for |
 |--------|----------|------------------|
-| `logic_app_workflow_secret_values_not_in_state` | `azapi_resource` | Move the values of SecureString and SecureObject parameters from body to `sensitive_body`, so that they are not stored in state. In the Libre DevOps module, write the type as SecureString or SecureObject, both in parameters and in the definition. |
+| `logic_app_workflow_secret_values_not_in_state` | `azapi_resource` | Move the values of SecureString and SecureObject parameters from body to `sensitive_body`, so that they are not stored in state. In the Libre DevOps module, give the value in parameters with the type SecureString or SecureObject. |
 | `logic_app_workflow_secrets_not_in_definition` | `azapi_resource` | Remove `defaultValue` and `allowedValues` from the SecureString and SecureObject parameters in definition, so that no secret is stored in state with it. Give the value in `sensitive_body`, which is where the Libre DevOps module puts a secure value from parameters. |
 
 They warn and never stop a run, and the module works the same without them. To use them, copy the

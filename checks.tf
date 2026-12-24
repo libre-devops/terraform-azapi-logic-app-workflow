@@ -49,6 +49,21 @@ check "connections_parameter_is_wired" {
   }
 }
 
+# The type given with a value decides where the value goes, and only SecureString and SecureObject keep it
+# out of the state. A secret given as String is in the state in plain text, whatever the definition says.
+check "secrets_have_a_secure_type" {
+  assert {
+    condition = alltrue(flatten([
+      for k, w in var.workflows : [
+        for p_name, p in w.parameters :
+        contains(["SecureString", "SecureObject"], p.type) ||
+        !contains(["securestring", "secureobject"], try(lower(local.definitions[k].parameters[p_name].type), ""))
+      ]
+    ]))
+    error_message = "At least one parameter that its definition declares as securestring or secureobject has another type in parameters, so its value is stored in the state in plain text: give it the type SecureString or SecureObject there, and change the secret."
+  }
+}
+
 # SAS off with no open authentication policy means NOTHING can call the trigger over plain HTTP:
 # legitimate for workflows invoked only by native Workflow dispatch or connector triggers, but it
 # should never be a surprise.
